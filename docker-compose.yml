@@ -1,0 +1,82 @@
+version: '3.8'
+
+services:
+  # Serviço para ajustar automaticamente os limites de memória virtual exigidos pelo SonarQube
+  init-sysctl:
+    image: alpine:latest
+    container_name: sonar_init_sysctl
+    privileged: true
+    volumes:
+      - /lib/modules:/lib/modules:ro
+    command: sysctl -w vm.max_map_count=262144
+    restart: "no"
+
+  # Banco de dados PostgreSQL oficial
+  postgres_db:
+    image: postgres:15-alpine
+    container_name: sonarqube_postgres
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: sonar_password
+      POSTGRES_DB: sonar
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - sonar_network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          memory: 256M
+    restart: unless-stopped
+
+  # Aplicação SonarQube (Community Edition)
+  sonarqube:
+    image: sonarqube:community
+    container_name: sonarqube_local
+    depends_on:
+      init-sysctl:
+        condition: service_completed_successfully
+      postgres_db:
+        condition: service_started
+    ports:
+      - "9000:9000"
+    environment:
+      # Conexão apontando para o serviço postgres_db acima
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: sonar_password
+      SONAR_JDBC_URL: jdbc:postgresql://postgres_db:5432/sonar
+      # Ajuste de memória interna do Java do Sonar
+      SONAR_SEARCH_JAVAADDITIONALOPTS: "-Xms512m -Xmx512m"
+      SONAR_WEB_JAVAADDITIONALOPTS: "-Xms512m -Xmx512m"
+      SONAR_CE_JAVAADDITIONALOPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    networks:
+      - sonar_network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2.5G
+        reservations:
+          memory: 1.5G
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:
+
+networks:
+  sonar_network:
+    driver: bridge
